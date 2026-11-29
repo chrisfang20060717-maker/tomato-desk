@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>番茄讀書桌</title>
+<meta name="description" content="把番茄鐘和待辦清單綁在一起的讀書工具：選一件事，一顆一顆番茄把它做完。">
+<style>
+  :root {
+    --paper: #f7f3ea; --card: #fffdf8; --ink: #22252a; --soft: #6b6f76; --line: #e3dccd;
+    --tomato: #e0533d; --tomato-soft: #fbe3dd; --green: #2e8b6e; --green-soft: #dcefe7;
+    --accent: var(--tomato); --accent-soft: var(--tomato-soft);
+    --radius: 16px;
+    --sans: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+    --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  body[data-phase="short"], body[data-phase="long"] { --accent: var(--green); --accent-soft: var(--green-soft); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); line-height: 1.6; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  header { display: flex; align-items: center; justify-content: space-between; max-width: 1100px; margin: 0 auto; padding: 18px 20px 6px; }
+  header h1 { font-size: 1.3rem; margin: 0; }
+  header h1 span { color: var(--tomato); }
+  .icon-btn { border: 1px solid var(--line); background: var(--card); border-radius: 10px; width: 40px; height: 40px; font-size: 18px; }
+  .layout { max-width: 1100px; margin: 0 auto; padding: 10px 20px 40px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 900px) { .layout { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: start; } }
+  .side { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 14px; }
+
+  /* 計時器 */
+  .phases { display: flex; gap: 6px; justify-content: center; margin-bottom: 14px; }
+  .phases button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 6px 14px; font-size: .92rem; }
+  .phases button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .ring-wrap { position: relative; width: min(280px, 72vw); aspect-ratio: 1; margin: 0 auto; }
+  .ring-wrap svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring-bg { fill: none; stroke: var(--line); stroke-width: 14; }
+  .ring-fg { fill: none; stroke: var(--accent); stroke-width: 14; stroke-linecap: round; transition: stroke .3s; }
+  body.running .ring-fg { transition: stroke-dashoffset .3s linear, stroke .3s; }
+  @media (prefers-reduced-motion: reduce) { body.running .ring-fg, .toast { transition: none; } }
+  .ring-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+  #time { font-family: var(--mono); font-size: clamp(2.6rem, 11vw, 3.6rem); font-weight: 600; letter-spacing: .02em; }
+  #phaseLabel { color: var(--soft); font-size: .95rem; }
+  .current { text-align: center; margin: 14px 0 4px; color: var(--soft); min-height: 1.6em; }
+  .current b { color: var(--ink); }
+  .controls { display: flex; gap: 10px; justify-content: center; margin-top: 10px; }
+  .controls button { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 18px; font-size: 1rem; }
+  .controls #startBtn { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 120px; font-weight: 600; }
+  .dots { display: flex; gap: 6px; justify-content: center; margin-top: 14px; color: var(--soft); font-size: .88rem; align-items: center; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+  .dot.on { background: var(--tomato); }
+
+  /* 待辦 */
+  .add { display: flex; gap: 8px; }
+  .add input[type=text] { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; background: #fff; }
+  .add input[type=number] { width: 64px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 8px; font: inherit; background: #fff; }
+  .add button { border: 0; background: var(--ink); color: #fff; border-radius: 10px; padding: 0 14px; }
+  .tasks { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+  .task { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; }
+  .task.active { border-color: var(--tomato); box-shadow: 0 0 0 2px var(--tomato-soft); }
+  .task input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green); }
+  .task .title { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 8px; overflow-wrap: anywhere; }
+  .task .title:hover, .task .title:focus-visible { background: var(--tomato-soft); outline: none; }
+  .task.active .title::after { content: "目前任務"; display: inline-block; white-space: nowrap; margin-left: 8px; font-size: .75rem; line-height: 1.6; color: #fff; background: var(--tomato); border-radius: 999px; padding: 0 8px; vertical-align: 1px; }
+  .task.done .title:hover { background: none; }
+  .hint { color: var(--soft); font-size: .85rem; margin: 8px 2px 0; }
+  .est { display: flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 0 0 0 8px; background: #fff; }
+  .est .add-num { border: 0 !important; width: 44px !important; padding: 10px 4px !important; }
+  .task.done .title { text-decoration: line-through; color: var(--soft); }
+  .task .count { font-size: .9rem; color: var(--soft); white-space: nowrap; }
+  .task .del { border: 0; background: none; color: var(--soft); font-size: 1.1rem; }
+  .empty { color: var(--soft); text-align: center; padding: 18px 8px; border: 1px dashed var(--line); border-radius: 12px; margin-top: 14px; }
+  .list-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+  .link-btn { border: 0; background: none; color: var(--soft); text-decoration: underline; font-size: .9rem; }
+
+  /* 統計 */
+  .stats-top { display: flex; gap: 24px; }
+  .stat b { display: block; font-size: 1.8rem; font-family: var(--mono); }
+  .stat span { color: var(--soft); font-size: .9rem; }
+  .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 120px; margin-top: 16px; }
+  .bar { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+  .bar i { display: block; width: 100%; max-width: 30px; background: var(--tomato-soft); border-radius: 6px 6px 0 0; min-height: 3px; }
+  .bar.today i { background: var(--tomato); }
+  .bar small { color: var(--soft); font-size: .78rem; }
+  .bar em { font-style: normal; font-size: .78rem; }
+
+  dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; max-width: 420px; width: calc(100% - 32px); background: var(--card); color: var(--ink); }
+  dialog::backdrop { background: rgba(34,37,42,.35); }
+  dialog h2 { margin: 0 0 12px; font-size: 1.1rem; }
+  .field { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 0; }
+  .field input[type=number] { width: 80px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .dialog-actions button { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 16px; }
+  .dialog-actions .primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  kbd { font-family: var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; background: #fff; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 12px; font-size: .92rem; opacity: 0; transition: .25s; pointer-events: none; max-width: calc(100% - 32px); }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body data-phase="focus">
+<header>
+  <h1>🍅 番茄<span>讀書桌</span></h1>
+  <div>
+    <button class="icon-btn" id="helpBtn" aria-label="快捷鍵說明">?</button>
+    <button class="icon-btn" id="settingsBtn" aria-label="設定">⚙</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="card" aria-label="番茄計時器">
+    <div class="phases" role="group" aria-label="階段">
+      <button data-phase="focus">專注</button>
+      <button data-phase="short">短休息</button>
+      <button data-phase="long">長休息</button>
+    </div>
+    <div class="ring-wrap">
+      <svg viewBox="0 0 240 240" aria-hidden="true">
+        <circle class="ring-bg" cx="120" cy="120" r="108"></circle>
+        <circle class="ring-fg" id="ring" cx="120" cy="120" r="108"></circle>
+      </svg>
+      <div class="ring-center">
+        <div id="time">25:00</div>
+        <div id="phaseLabel">專注</div>
+      </div>
+    </div>
+    <p class="current" id="current"></p>
+    <div class="controls">
+      <button id="startBtn">開始</button>
+      <button id="resetBtn">重設</button>
+      <button id="skipBtn">跳過</button>
+    </div>
+    <div class="dots" id="dots"></div>
+  </section>
+
+  <div class="side">
+    <section class="card" aria-label="待辦清單">
+      <h2>今天要做的事</h2>
+      <form class="add" id="addForm">
+        <input type="text" id="taskInput" placeholder="新增任務，例如：讀第五週講義" maxlength="60" aria-label="任務名稱">
+        <label class="est" title="預估要幾顆番茄">🍅<input type="number" class="add-num" id="estInput" min="1" max="8" value="1" aria-label="預估番茄數"></label>
+        <button type="submit">新增</button>
+      </form>
+      <p class="hint">點任務名稱 → 設為「目前任務」，完成的番茄會記在它身上。</p>
+      <ul class="tasks" id="tasks"></ul>
+      <div class="empty" id="empty">還沒有任務。先寫下一件今天要做的事，點它設為「目前任務」，再按開始。</div>
+      <div class="list-foot"><button class="link-btn" id="clearDone">清除已完成</button></div>
+    </section>
+
+    <section class="card" aria-label="專注統計">
+      <h2>專注統計</h2>
+      <div class="stats-top">
+        <div class="stat"><b id="todayCount">0</b><span>今天完成的番茄</span></div>
+        <div class="stat"><b id="todayMin">0</b><span>今天專注分鐘</span></div>
+      </div>
+      <div class="bars" id="bars"></div>
+    </section>
+  </div>
+</main>
+
+<div class="sr-only" aria-live="polite" id="announce"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<dialog id="settingsDlg">
+  <form method="dialog" id="settingsForm" novalidate>
+    <h2>設定</h2>
+    <label class="field">專注（分鐘）<input type="number" name="focus" min="1" max="90"></label>
+    <label class="field">短休息（分鐘）<input type="number" name="short" min="1" max="90"></label>
+    <label class="field">長休息（分鐘）<input type="number" name="long" min="1" max="90"></label>
+    <label class="field">每幾輪長休息<input type="number" name="longEvery" min="2" max="8"></label>
+    <label class="field">自動開始下一段<input type="checkbox" name="autoStart"></label>
+    <label class="field">提示音<input type="checkbox" name="sound"></label>
+    <div class="field">系統通知 <button type="button" id="notifyBtn" class="link-btn">開啟通知</button></div>
+    <div class="dialog-actions">
+      <button value="cancel" formnovalidate>取消</button>
+      <button value="save" class="primary" id="saveSettings">儲存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="helpDlg">
+  <h2>鍵盤快捷鍵</h2>
+  <div class="keys">
+    <kbd>空白鍵</kbd><span>開始／暫停</span>
+    <kbd>R</kbd><span>重設目前階段</span>
+    <kbd>S</kbd><span>跳過目前階段</span>
+    <kbd>N</kbd><span>新增任務</span>
+    <kbd>?</kbd><span>顯示／隱藏這個說明</span>
+  </div>
+  <div class="dialog-actions"><button class="primary" onclick="this.closest('dialog').close()">知道了</button></div>
+</dialog>
+
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 無痕模式等：不保存但照常運作 */ } }
+  };
+  const LABEL = { focus: "專注", short: "短休息", long: "長休息" };
+  const DEFAULTS = { focus: 25, short: 5, long: 15, longEvery: 4, autoStart: false, sound: true };
+  const LIMITS = { focus: [1, 90], short: [1, 90], long: [1, 90], longEvery: [2, 8] };
+
+  let settings = Object.assign({}, DEFAULTS, store.get("tomato.settings", {}));
+  let tasks = store.get("tomato.tasks", []);
+  let log = store.get("tomato.log", []);
+  const phaseLen = (p) => settings[p] * 60000;
+  let timer = Object.assign({ phase: "focus", running: false, endAt: 0, remaining: phaseLen("focus"), cycle: 0, activeTaskId: null },
+                            store.get("tomato.timer", {}));
+
+  const save = () => {
+    store.set("tomato.settings", settings); store.set("tomato.tasks", tasks);
+    store.set("tomato.log", log); store.set("tomato.timer", timer);
+  };
+  const remaining = () => timer.running ? Math.max(0, timer.endAt - Date.now()) : timer.remaining;
+  const fmt = (ms) => { const s = Math.ceil(ms / 1000); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+  const say = (t) => { $("#announce").textContent = t; };
+  let toastTimer = 0;
+  const toast = (t) => { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2600); };
+
+  // ---------- 計時器 ----------
+  function start() {
+    if (timer.running) return;
+    timer.endAt = Date.now() + timer.remaining; timer.running = true; save(); render();
+  }
+  function pause() {
+    if (!timer.running) return;
+    timer.remaining = remaining(); timer.running = false; save(); render();
+  }
+  function toggle() { timer.running ? pause() : start(); }
+  function setPhase(p) {
+    timer.phase = p; timer.running = false; timer.remaining = phaseLen(p); save(); render();
+  }
+  function reset() { setPhase(timer.phase); }
+  function next(completed) {
+    let p = "focus";
+    if (timer.phase === "focus") p = (completed && timer.cycle % settings.longEvery === 0) ? "long" : "short";
+    setPhase(p);
+    say("進入" + LABEL[p]);
+    if (completed && settings.autoStart) start();
+  }
+  function complete() {
+    const finished = timer.phase;
+    if (finished === "focus") {
+      timer.cycle += 1;
+      log.push({ at: Date.now(), minutes: settings.focus, taskId: timer.activeTaskId });
+      const t = tasks.find((x) => x.id === timer.activeTaskId);
+      if (t) t.pomos += 1;
+    }
+    alertUser(finished);
+    next(true);
+    if (finished === "focus") {
+      const t = tasks.find((x) => x.id === timer.activeTaskId);
+      toast("完成一顆番茄 🍅" + (t ? "「" + t.title + "」" + t.pomos + "/" + t.est : "") + "，休息一下！");
+    } else toast("休息結束，回來專注吧");
+  }
+  function skip() { next(false); }
+
+  // ---------- 提醒 ----------
+  function beep() {
+    if (!settings.sound) return;
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.25, 0.5].forEach((t) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0.2, ctx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.2);
+        o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.2);
+      });
+    } catch (e) {}
+  }
+  function alertUser(finished) {
+    beep();
+    const msg = finished === "focus" ? "專注完成！休息一下 🍅" : "休息結束，回來專注吧";
+    try { if ("Notification" in window && Notification.permission === "granted") new Notification("番茄讀書桌", { body: msg }); } catch (e) {}
+  }
+
+  // ---------- 待辦 ----------
+  function addTask(title, est) {
+    title = title.trim();
+    if (!title) return false;
+    est = Math.min(8, Math.max(1, parseInt(est, 10) || 1));
+    tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title, est, done: false, pomos: 0, createdAt: Date.now() });
+    save(); render(); return true;
+  }
+  function selectTask(id) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t || t.done) return;
+    timer.activeTaskId = timer.activeTaskId === id ? null : id; save(); render();
+  }
+  function toggleDone(id) {
+    const t = tasks.find((x) => x.id === id); if (!t) return;
+    t.done = !t.done;
+    if (t.done && timer.activeTaskId === id) timer.activeTaskId = null;
+    save(); render();
+  }
+  function delTask(id) {
+    tasks = tasks.filter((x) => x.id !== id);
+    if (timer.activeTaskId === id) timer.activeTaskId = null;
+    save(); render();
+  }
+
+  // ---------- 統計 ----------
+  const dayKey = (d) => d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  function statsFor(date) {
+    const k = dayKey(date);
+    const items = log.filter((x) => dayKey(new Date(x.at)) === k);
+    return { count: items.length, minutes: items.reduce((a, b) => a + b.minutes, 0) };
+  }
+
+  // ---------- 畫面 ----------
+  const C = 2 * Math.PI * 108;
+  function renderTimer() {
+    const rem = remaining();
+    document.body.dataset.phase = timer.phase;
+    $("#time").textContent = fmt(rem);
+    $("#phaseLabel").textContent = LABEL[timer.phase] + (timer.running ? "中" : "");
+    const ring = $("#ring");
+    ring.style.strokeDasharray = C;
+    ring.style.strokeDashoffset = C * (1 - rem / phaseLen(timer.phase));
+    $("#startBtn").textContent = timer.running ? "暫停" : "開始";
+    document.body.classList.toggle("running", timer.running);
+    document.querySelectorAll(".phases button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.phase === timer.phase));
+    document.title = timer.running ? fmt(rem) + " · " + LABEL[timer.phase] + "中" : "番茄讀書桌";
+  }
+  function render() {
+    renderTimer();
+    const active = tasks.find((x) => x.id === timer.activeTaskId);
+    $("#current").innerHTML = active ? "目前任務：<b></b>" : "還沒選任務，這顆番茄會記為「未分類」";
+    if (active) $("#current b").textContent = active.title;
+    let inSet = timer.cycle % settings.longEvery;
+    if (inSet === 0 && timer.cycle > 0 && timer.phase !== "focus") inSet = settings.longEvery;   // 剛完成一整組
+    $("#dots").innerHTML = "已完成 " + timer.cycle + " 輪 · 本組 " +
+      Array.from({ length: settings.longEvery }, (_, i) => '<span class="dot' + (i < inSet ? " on" : "") + '"></span>').join("");
+
+    const list = $("#tasks"); list.innerHTML = "";
+    const sorted = tasks.filter((t) => !t.done).concat(tasks.filter((t) => t.done));
+    sorted.forEach((t) => {
+      const li = document.createElement("li");
+      li.className = "task" + (t.done ? " done" : "") + (t.id === timer.activeTaskId ? " active" : "");
+      li.innerHTML = '<input type="checkbox" aria-label="完成"><button class="title"></button><span class="count"></span><button class="del" aria-label="刪除">✕</button>';
+      li.querySelector("input").checked = t.done;
+      li.querySelector(".title").textContent = t.title;
+      li.querySelector(".count").textContent = "🍅 " + t.pomos + "/" + t.est;
+      li.querySelector("input").onchange = () => toggleDone(t.id);
+      li.querySelector(".title").onclick = () => selectTask(t.id);
+      li.querySelector(".del").onclick = () => delTask(t.id);
+      list.appendChild(li);
+    });
+    $("#empty").hidden = tasks.length > 0;
+
+    const today = statsFor(new Date());
+    $("#todayCount").textContent = today.count;
+    $("#todayMin").textContent = today.minutes;
+    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d; });
+    const counts = days.map((d) => statsFor(d).count);
+    const max = Math.max(1, ...counts);
+    $("#bars").innerHTML = days.map((d, i) =>
+      '<div class="bar' + (i === 6 ? " today" : "") + '"><em>' + counts[i] + '</em><i style="height:' + (counts[i] / max * 80) + '%"></i><small>' +
+      (i === 6 ? "今天" : "日一二三四五六"[d.getDay()]) + "</small></div>").join("");
+  }
+
+  // ---------- 設定 ----------
+  function openSettings() {
+    const f = $("#settingsForm");
+    ["focus", "short", "long", "longEvery"].forEach((k) => (f.elements[k].value = settings[k]));
+    f.elements.autoStart.checked = settings.autoStart; f.elements.sound.checked = settings.sound;
+    $("#settingsDlg").showModal();
+  }
+  $("#settingsDlg").addEventListener("close", () => {
+    if ($("#settingsDlg").returnValue !== "save") return;
+    const f = $("#settingsForm");
+    const before = phaseLen(timer.phase);
+    const fixed = [];
+    const NAME = { focus: "專注", short: "短休息", long: "長休息", longEvery: "長休息間隔" };
+    ["focus", "short", "long", "longEvery"].forEach((k) => {
+      const [lo, hi] = LIMITS[k];
+      const raw = parseInt(f.elements[k].value, 10);
+      const v = Math.min(hi, Math.max(lo, isNaN(raw) ? DEFAULTS[k] : raw));
+      if (v !== raw) fixed.push(NAME[k] + " → " + v);
+      settings[k] = v;
+    });
+    settings.autoStart = f.elements.autoStart.checked; settings.sound = f.elements.sound.checked;
+    if (!timer.running && timer.remaining === before) timer.remaining = phaseLen(timer.phase);
+    save(); render();
+    toast(fixed.length ? "已儲存（超出範圍已自動修正：" + fixed.join("、") + "）" : "設定已儲存");
+  });
+  $("#notifyBtn").onclick = () => { if ("Notification" in window) Notification.requestPermission(); };
+
+  // ---------- 事件 ----------
+  $("#startBtn").onclick = toggle;
+  $("#resetBtn").onclick = reset;
+  $("#skipBtn").onclick = skip;
+  document.querySelectorAll(".phases button").forEach((b) => (b.onclick = () => setPhase(b.dataset.phase)));
+  $("#addForm").onsubmit = (e) => {
+    e.preventDefault();
+    if (addTask($("#taskInput").value, $("#estInput").value)) { $("#taskInput").value = ""; $("#estInput").value = 1; }
+  };
+  $("#clearDone").onclick = () => {
+    if (!tasks.some((t) => t.done)) return;
+    if (confirm("確定要刪除所有已完成的任務嗎？")) { tasks = tasks.filter((t) => !t.done); save(); render(); }
+  };
+  $("#settingsBtn").onclick = openSettings;
+  $("#helpBtn").onclick = () => $("#helpDlg").showModal();
+  document.addEventListener("keydown", (e) => {
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || document.querySelector("dialog[open]")) return;
+    if (e.key === " ") { e.preventDefault(); toggle(); }
+    else if (e.key === "r" || e.key === "R") reset();
+    else if (e.key === "s" || e.key === "S") skip();
+    else if (e.key === "n" || e.key === "N") { e.preventDefault(); $("#taskInput").focus(); }
+    else if (e.key === "?") $("#helpDlg").showModal();
+  });
+
+  // 每 250ms 更新；時間到就完成這一段
+  setInterval(() => {
+    if (timer.running && remaining() <= 0) complete();
+    else if (timer.running) renderTimer();
+  }, 250);
+  // 關掉網頁期間這一段已經跑完：直接算完成
+  if (timer.running && remaining() <= 0) complete();
+  render();
+})();
+</script>
+</body>
+</html>
